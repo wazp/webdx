@@ -303,6 +303,7 @@ In Bash an unquoted `&` backgrounds the command and `?` may glob; in PowerShell 
 - Header order and original header-name casing are not preserved (Go's HTTP client canonicalizes names; HTTP/2 lowercases them). `--all` sorts by name.
 - HTTP/3 is not supported; `Alt-Svc` is reported but requests use HTTP/2 or HTTP/1.1.
 - Body sizes are the encoded (on-the-wire, de-chunked) body bytes, not including TLS or HTTP framing.
+- On Windows, Go's clock has coarser resolution (around 0.5 to 1 ms or worse), so very fast phases in `timing` and `compare` can show as 0 ms.
 - `sitemap` reads UTF-8 XML only and does not validate against the sitemap schema.
 - `cert` shows the presented chain; it does not check revocation (OCSP/CRL) or Certificate Transparency.
 - `assets` parses static HTML only: no JavaScript execution, no CSS parsing.
