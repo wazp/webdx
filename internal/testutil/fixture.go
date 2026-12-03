@@ -221,6 +221,37 @@ func Handler() http.Handler {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(bytes.Repeat([]byte{0x89, 0x50}, 3000))
 	})
+	modTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	serve := func(etag string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if etag != "" {
+				w.Header().Set("ETag", etag)
+			}
+			w.Header().Set("Content-Type", "text/plain")
+			http.ServeContent(w, r, "", modTime, bytes.NewReader(Body))
+		}
+	}
+	mux.HandleFunc("/conditional/strong", serve(`"v1"`))
+	mux.HandleFunc("/conditional/weak", serve(`W/"v1"`))
+	mux.HandleFunc("/conditional/lastmod-only", serve(""))
+	mux.HandleFunc("/conditional/ignores", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Last-Modified", modTime.Format(http.TimeFormat))
+		_, _ = w.Write(Body)
+	})
+	var changing atomic.Int64
+	mux.HandleFunc("/conditional/changing", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", fmt.Sprintf(`"rev-%d"`, changing.Add(1)))
+		_, _ = w.Write(Body)
+	})
+	mux.HandleFunc("/conditional/unquoted", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", "v1")
+		w.Header().Set("Last-Modified", "not a date")
+		_, _ = w.Write(Body)
+	})
+	mux.HandleFunc("/conditional/none", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(Body)
+	})
 	mux.HandleFunc("/uncompressed.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		_, _ = w.Write(Body)
