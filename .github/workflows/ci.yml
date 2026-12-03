@@ -1,12 +1,21 @@
 name: CI
 
+# Runs on pull requests and on main. Feature branches are covered by their
+# PR, so pushing a branch with an open PR does not run everything twice.
 on:
   push:
-    branches: [main, "feature/**", "fix/**", "chore/**"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 permissions:
   contents: read
+
+# A new push to the same PR cancels its run in progress; runs on main finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
