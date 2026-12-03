@@ -99,7 +99,11 @@ func (a *app) root() *cobra.Command {
 		Short: "Read-only web diagnostics: headers, caching, redirects and more",
 		Long: `webdx inspects websites from the command line: response headers, CDN caching,
 redirects, multi-path checks, environment comparison, assets, timing, security
-headers and compression. Every request is read-only.
+headers, compression, sitemaps, conditional requests and TLS certificates.
+Every request is read-only.
+
+Output: human-readable by default, --plain for tab-separated text, --json for
+a stable JSON document. Colors are disabled when piped or when NO_COLOR is set.
 
 Exit codes: 0 completed (any HTTP status), 1 a check failed, 2 usage error,
 3 transport failure (DNS, connect, TLS, timeout), 4 internal error.`,

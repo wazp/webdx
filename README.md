@@ -200,7 +200,7 @@ XML is parsed with `encoding/xml`, namespace-agnostic and UTF-8 only; only `<loc
 
 ### `webdx conditional <url>`
 
-Fetches the URL, then sends two separate conditional GETs: `If-None-Match` with the ETag exactly as received (weak `W/` prefix and quotes preserved) and `If-Modified-Since` with the Last-Modified value. Each result is shown as 304 Not Modified, a full response or another status, with an explanation: an ETag that changes between requests (different servers or changed content), a validator the origin or CDN ignores, unquoted ETags or invalid dates. A 200 is not automatically wrong: the resource may have changed or the server may not support that validator. Redirects are followed for the initial request unless `--follow=false`.
+Fetches the URL, then sends two separate conditional GETs: `If-None-Match` with the ETag exactly as received (weak `W/` prefix and quotes preserved) and `If-Modified-Since` with the Last-Modified value. Each result is shown as 304 Not Modified, a full response or another status, with an explanation: an ETag that changes between requests (different servers or changed content), a validator the origin or CDN ignores, unquoted ETags or invalid dates. A 200 is not automatically wrong: the resource may have changed or the server may not support that validator. Redirects are followed for the initial request unless `--no-follow` is given.
 
 ### `webdx cert <host[:port] | url>`
 

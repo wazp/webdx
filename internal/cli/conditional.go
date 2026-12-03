@@ -54,8 +54,8 @@ type conditionalResult struct {
 
 func (a *app) conditionalCmd() *cobra.Command {
 	var (
-		n      netFlags
-		follow bool
+		n        netFlags
+		noFollow bool
 	)
 	cmd := &cobra.Command{
 		Use:   "conditional <url>",
@@ -66,8 +66,8 @@ including any W/ weak prefix and quotes) and one with If-Modified-Since (the
 Last-Modified value as received). Each result is reported as 304 Not Modified,
 a full 200 response, or another status.
 
-Redirects are followed for the initial request by default, and the conditional
-requests go to the final URL. All requests send the same Accept-Encoding so they
+Redirects are followed for the initial request unless --no-follow is given, and
+the conditional requests go to the final URL. All requests send the same Accept-Encoding so they
 address the same cached variant.
 
 ` + conditionalExplanation,
@@ -85,9 +85,9 @@ address the same cached variant.
 			}
 			defer c.Close()
 
-			limit := 0
-			if follow {
-				limit = 10
+			limit := 10
+			if noFollow {
+				limit = 0
 			}
 			chain := c.Follow(cmd.Context(), httpclient.Request{URL: u, Body: httpclient.BodyCount}, limit)
 			for _, h := range chain.Hops {
@@ -125,7 +125,7 @@ address the same cached variant.
 		},
 	}
 	n.register(cmd)
-	cmd.Flags().BoolVarP(&follow, "follow", "L", true, "follow redirects for the initial request (--follow=false to disable)")
+	cmd.Flags().BoolVar(&noFollow, "no-follow", false, "test the given URL without following redirects")
 	return cmd
 }
 
