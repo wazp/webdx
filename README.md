@@ -312,12 +312,17 @@ In Bash an unquoted `&` backgrounds the command and `?` may glob; in PowerShell 
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for conventions. In short:
+See [AGENTS.md](AGENTS.md) for conventions. Before pushing, run the same checks CI runs:
 
 ```bash
-go test -race ./...
-go vet ./...
-go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
-./.bin/staticcheck ./...
-./.bin/govulncheck ./...
+scripts/check.sh          # gofmt, vet, staticcheck, govulncheck, shellcheck, race tests
+scripts/check.sh --fast   # skip govulncheck and the race detector
 ```
+
+To run it automatically on every `git push` (skip once with `--no-verify`):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The script needs bash (Git Bash on Windows) and Go; shellcheck is optional locally. CI then runs lint, tests on Linux, macOS and Windows, and a cross-build for every pull request and push to `main` (docs-only changes are skipped). Installer tests run only when the install scripts, GoReleaser config or their workflow change, and on `main`.

@@ -60,16 +60,8 @@ install.sh, install.ps1 release installers (checksum-verified, no admin, no PATH
 - Tests must never touch external networks. Use `testutil.Server`, `testutil.TLSServer` (returns a CA file for `--ca-cert`) and `testutil.ClosedPort`; add new routes to `testutil.Handler()`.
 - CLI tests run in-process with `run(t, args...)` and assert on exit code, stdout and stderr. Cover: usage errors (exit 2), HTTP error statuses (exit 0), transport failures (exit 3), JSON validity, and absence of ANSI in plain/JSON output.
 - Use `clientHook` in `internal/cli` to inject a failing DNS resolver or similar; reset it with `defer`.
-- Run before committing:
-
-```bash
-gofmt -l .            # must print nothing
-go vet ./...
-go test -race ./...
-go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
-./.bin/staticcheck ./...
-./.bin/govulncheck ./...
-```
+- Run before committing: `scripts/check.sh` (CI's lint and test steps with pinned tools; `--fast` for a quick pass). Enable the pre-push hook with `git config core.hooksPath .githooks`.
+- CI (`ci.yml`) runs on pull requests and `main` only, skips docs-only changes and cancels superseded PR runs. `installers.yml` runs only when installation files change, and on `main`. Keep new jobs inside these triggers so public-repo Actions usage stays modest.
 
 ## Installers
 
