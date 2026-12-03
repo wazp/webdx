@@ -102,6 +102,9 @@ func New(opts Options) (*Client, error) {
 // Options returns the client's configuration.
 func (c *Client) Options() Options { return c.opts }
 
+// RootCAs returns the custom root pool from --ca-cert, or nil for the system roots.
+func (c *Client) RootCAs() *x509.CertPool { return c.roots }
+
 // TLSConfig returns the TLS configuration used for connections to serverName.
 func (c *Client) TLSConfig(serverName string) *tls.Config {
 	cfg := &tls.Config{

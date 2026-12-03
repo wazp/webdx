@@ -21,6 +21,8 @@ import (
 	"time"
 )
 
+var discardLog = log.New(io.Discard, "", 0)
+
 // Body is the uncompressed body served by /gzip and /big.
 var Body = bytes.Repeat([]byte("webdx fixture body, highly compressible. "), 500)
 
@@ -307,7 +309,7 @@ func TLSServer(t testing.TB) (srv *httptest.Server, caFile string) {
 	t.Helper()
 	s := httptest.NewUnstartedServer(Handler())
 	s.EnableHTTP2 = true
-	s.Config.ErrorLog = log.New(io.Discard, "", 0) // expected handshake failures in tests
+	s.Config.ErrorLog = discardLog // expected handshake failures in tests
 	s.StartTLS()
 	t.Cleanup(s.Close)
 	caFile = filepath.Join(t.TempDir(), "ca.pem")
