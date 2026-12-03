@@ -59,7 +59,8 @@ func TestDoBasics(t *testing.T) {
 	if r.BodySize != 4 {
 		t.Errorf("BodySize = %d", r.BodySize)
 	}
-	if r.Timing.Total <= 0 || r.Timing.Connect == nil {
+	// Total may be 0 on Windows (coarse clock); presence of phases is what matters.
+	if r.Timing.Total < 0 || r.Timing.Connect == nil || r.Timing.Wait == nil {
 		t.Errorf("timing missing: %+v", r.Timing)
 	}
 	if r.Timing.DNS != nil {

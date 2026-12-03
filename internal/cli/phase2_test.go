@@ -100,7 +100,9 @@ func TestTiming(t *testing.T) {
 	if tm["dns_ms"] != nil || tm["tls_ms"] != nil {
 		t.Errorf("DNS/TLS should be null for http to an IP: %v", tm)
 	}
-	if tm["connect_ms"] == nil || tm["total_ms"].(float64) <= 0 {
+	// Phases must be present; durations may be 0 on Windows, whose clock
+	// resolution is coarser than a loopback request.
+	if tm["connect_ms"] == nil || tm["total_ms"] == nil || tm["total_ms"].(float64) < 0 {
 		t.Errorf("connect/total missing: %v", tm)
 	}
 	st := m["total"].(map[string]any)
