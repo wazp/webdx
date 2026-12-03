@@ -1,0 +1,41 @@
+# GoReleaser v2 configuration. CI only runs `build --snapshot`; publishing
+# happens from the tag-triggered release workflow once a remote exists.
+version: 2
+project_name: webdx
+
+builds:
+  - id: webdx
+    main: ./cmd/webdx
+    binary: webdx
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, windows, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/wazp/webdx/internal/version.Version={{ .Version }}
+      - -X github.com/wazp/webdx/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/wazp/webdx/internal/version.Date={{ .Date }}
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:"]
+
+release:
+  draft: true

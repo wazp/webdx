@@ -1,0 +1,177 @@
+// Package testutil provides local HTTP fixture servers for tests. Nothing here
+// talks to external networks.
+package testutil
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Body is the uncompressed body served by /gzip and /big.
+var Body = bytes.Repeat([]byte("webdx fixture body, highly compressible. "), 500)
+
+// Handler returns the fixture routes. Every server gets its own counters.
+func Handler() http.Handler {
+	var cdnHits atomic.Int64
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Cache-Control", "public, max-age=60")
+		h.Set("ETag", `W/"abc123"`)
+		h.Set("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
+		h.Set("X-Custom", "custom-value")
+		fmt.Fprint(w, "<html><body>ok</body></html>")
+	})
+	mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
+		n := cdnHits.Add(1)
+		h := w.Header()
+		h.Set("Content-Type", "text/css")
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.Set("ETag", `"css-v1"`)
+		h.Set("CF-Ray", fmt.Sprintf("8f%04d-ARN", n))
+		if n == 1 {
+			h.Set("CF-Cache-Status", "MISS")
+		} else {
+			h.Set("CF-Cache-Status", "HIT")
+			h.Set("Age", strconv.FormatInt(n-1, 10))
+		}
+		fmt.Fprint(w, "body{}")
+	})
+	mux.HandleFunc("/nocdn", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=0")
+		fmt.Fprint(w, "plain")
+	})
+	mux.HandleFunc("/private", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Add("Set-Cookie", "session=supersecret; Path=/; HttpOnly")
+		fmt.Fprint(w, "private")
+	})
+	mux.HandleFunc("/redirect/chain", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/redirect/two", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/redirect/two", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "two-b") // relative to /redirect/
+		w.WriteHeader(http.StatusFound)
+	})
+	mux.HandleFunc("/redirect/two-b", func(w http.ResponseWriter, r *http.Request) {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		w.Header().Set("Location", scheme+"://"+r.Host+"/ok?from=chain")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/redirect/loop-a", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/redirect/loop-b", http.StatusFound)
+	})
+	mux.HandleFunc("/redirect/loop-b", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/redirect/loop-a", http.StatusFound)
+	})
+	mux.HandleFunc("/redirect/many", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+		if n <= 0 {
+			fmt.Fprint(w, "done")
+			return
+		}
+		http.Redirect(w, r, "/redirect/many?n="+strconv.Itoa(n-1), http.StatusFound)
+	})
+	mux.HandleFunc("/redirect/query", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/ok?"+r.URL.RawQuery)
+		w.WriteHeader(http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/redirect/nolocation", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusFound)
+	})
+	mux.HandleFunc("/status/", func(w http.ResponseWriter, r *http.Request) {
+		code, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/status/"))
+		if err != nil || code < 200 || code > 599 {
+			code = http.StatusBadRequest
+		}
+		w.WriteHeader(code)
+		fmt.Fprintf(w, "status %d", code)
+	})
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(3 * time.Second):
+		case <-r.Context().Done():
+		}
+		fmt.Fprint(w, "slow")
+	})
+	mux.HandleFunc("/gzip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Vary", "Accept-Encoding")
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write(Body)
+			_ = gz.Close()
+			return
+		}
+		_, _ = w.Write(Body)
+	})
+	mux.HandleFunc("/early-hints", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", "</style.css>; rel=preload; as=style")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, "hinted")
+	})
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Echo-User-Agent", r.UserAgent())
+		w.Header().Set("X-Echo-Accept-Encoding", r.Header.Get("Accept-Encoding"))
+		w.Header().Set("X-Echo-Authorization", r.Header.Get("Authorization"))
+		w.Header().Set("X-Echo-Method", r.Method)
+		w.Header().Set("X-Echo-Query", r.URL.RawQuery)
+		fmt.Fprint(w, "echo")
+	})
+	return mux
+}
+
+// Server starts a plain HTTP fixture server.
+func Server(t testing.TB) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(Handler())
+	t.Cleanup(s.Close)
+	return s
+}
+
+// TLSServer starts an HTTPS fixture server (HTTP/2 enabled) and writes its
+// certificate to a PEM file usable with --ca-cert.
+func TLSServer(t testing.TB) (srv *httptest.Server, caFile string) {
+	t.Helper()
+	s := httptest.NewUnstartedServer(Handler())
+	s.EnableHTTP2 = true
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	caFile = filepath.Join(t.TempDir(), "ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+	if err := os.WriteFile(caFile, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return s, caFile
+}
+
+// ClosedPort returns a loopback address with nothing listening on it.
+func ClosedPort(t testing.TB) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}

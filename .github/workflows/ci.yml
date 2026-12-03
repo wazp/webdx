@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: Build pinned tools
+        run: go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
+      - name: staticcheck
+        run: ./.bin/staticcheck ./...
+      - name: govulncheck
+        run: ./.bin/govulncheck ./...
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test (race)
+        if: runner.os != 'Windows'
+        run: go test -race ./...
+      - name: Test
+        if: runner.os == 'Windows'
+        run: go test ./...
+      - name: Smoke test native binary
+        shell: bash
+        run: |
+          go build -o webdx-bin/ ./cmd/webdx ./internal/cmd/fixture
+          ./webdx-bin/fixture -addr 127.0.0.1:18089 &
+          sleep 1
+          ./webdx-bin/webdx version
+          ./webdx-bin/webdx headers http://127.0.0.1:18089/ok
+          ./webdx-bin/webdx redirects http://127.0.0.1:18089/redirect/chain --json > out.json
+          ./webdx-bin/webdx check http://127.0.0.1:18089 /ok /status/404 --plain
+          set +e
+          ./webdx-bin/webdx headers ftp://example.com; test $? -eq 2
+      - name: Smoke test (PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -FilePath .\webdx-bin\fixture.exe -ArgumentList '-addr','127.0.0.1:18090'
+          Start-Sleep -Seconds 1
+          .\webdx-bin\webdx.exe headers 'http://127.0.0.1:18090/echo?a=1&b=2' --plain
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: GoReleaser snapshot build
+        run: |
+          go -C tools build -o ../.bin/ github.com/goreleaser/goreleaser/v2
+          ./.bin/goreleaser build --snapshot --clean
