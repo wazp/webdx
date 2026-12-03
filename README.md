@@ -326,3 +326,7 @@ git config core.hooksPath .githooks
 ```
 
 The script needs bash (Git Bash on Windows) and Go; shellcheck is optional locally. CI then runs lint, tests on Linux, macOS and Windows, and a cross-build for every pull request and push to `main` (docs-only changes are skipped). Installer tests run only when the install scripts, GoReleaser config or their workflow change, and on `main`.
+
+## License
+
+[MIT](LICENSE)
