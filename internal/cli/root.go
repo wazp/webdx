@@ -130,6 +130,7 @@ Exit codes: 0 completed (any HTTP status), 1 a check failed, 2 usage error,
 		a.compressionCmd(),
 		a.sitemapCmd(),
 		a.conditionalCmd(),
+		a.certCmd(),
 	)
 	return root
 }
@@ -215,6 +216,15 @@ func (n *netFlags) register(cmd *cobra.Command) {
 	f.BoolVar(&n.noProxy, "no-proxy", false, "ignore HTTP_PROXY/HTTPS_PROXY environment variables")
 	f.BoolVar(&n.http1, "http1.1", false, "disable HTTP/2 and use HTTP/1.1 only")
 	f.BoolVar(&n.showSensitive, "show-sensitive", false, "show cookie values instead of redacting them")
+}
+
+// registerTLS adds only the flags that apply to raw TLS connections.
+func (n *netFlags) registerTLS(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.DurationVar(&n.timeout, "timeout", 30*time.Second, "maximum time for the whole inspection")
+	f.DurationVar(&n.connectTimeout, "connect-timeout", 10*time.Second, "maximum time for the TCP connect")
+	f.StringVar(&n.caCert, "ca-cert", "", "PEM file with additional trusted CA certificates")
+	f.StringArrayVar(&n.resolve, "resolve", nil, "connect to addr for host:port, e.g. example.com:443:203.0.113.10 (repeatable)")
 }
 
 func (n *netFlags) registerReuse(cmd *cobra.Command) {
