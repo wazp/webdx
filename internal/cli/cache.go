@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/wazp/webdx/internal/exitcode"
 	"github.com/wazp/webdx/internal/headerset"
+	"github.com/wazp/webdx/internal/htmlassets"
 	"github.com/wazp/webdx/internal/httpclient"
 	"github.com/wazp/webdx/internal/output"
 	"github.com/wazp/webdx/internal/target"
@@ -30,6 +33,7 @@ type cacheRequestJSON struct {
 
 type cacheResult struct {
 	meta
+	PageURL     string             `json:"page_url,omitempty"` // --asset: the page the asset was found on
 	URL         string             `json:"url"`
 	CDN         string             `json:"cdn,omitempty"`
 	Requests    []cacheRequestJSON `json:"requests"`
@@ -43,6 +47,7 @@ func (a *app) cacheCmd() *cobra.Command {
 		n        netFlags
 		requests int
 		interval time.Duration
+		asset    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "cache <url>",
@@ -52,11 +57,17 @@ caching headers of each response. Bodies are read and discarded, never stored.
 No cache-busting parameters are added, and each request uses a fresh connection
 unless --reuse is given.
 
+--asset fetches the given HTML page, picks a same-origin static asset
+(preferring fingerprinted CSS and JS such as app.3f9a1c2b.css), prints its URL
+and tests that instead. Useful for confirming that HTML stays fresh while
+versioned assets are cached by the CDN.
+
 Conclusions are drawn only from observed headers. If the CDN does not expose a
 cache status header, the result says caching could not be determined.`,
 		Example: `  webdx cache https://example.com/assets/main.css
   webdx cache https://example.com --requests 3 --interval 2s
-  webdx cache https://example.com/image.webp --json`,
+  webdx cache https://example.com/image.webp --json
+  webdx cache https://example.com --asset`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			u, err := parseURL(args[0])
@@ -74,6 +85,30 @@ cache status header, the result says caching could not be determined.`,
 				return err
 			}
 			defer c.Close()
+
+			var page *url.URL
+			if asset {
+				doc, code, err := fetchDocument(cmd.Context(), c, u, 10, maxDocument)
+				if err != nil {
+					return &codeError{code: code, err: err}
+				}
+				a.warnDocument(doc, true)
+				list, err := htmlassets.Extract(bytes.NewReader(doc.Body), doc.URL)
+				if err != nil {
+					return &codeError{code: exitcode.Internal, err: fmt.Errorf("parsing HTML: %w", err)}
+				}
+				picked := pickCacheAsset(doc.URL, list)
+				if picked == nil {
+					return &codeError{code: exitcode.CheckFailed, err: fmt.Errorf("no same-origin static asset found on %s", target.Display(doc.URL))}
+				}
+				page, u = doc.URL, picked
+				switch a.p.Mode {
+				case output.Human:
+					a.p.Printf("%s %s\n%s %s\n", a.p.Bold("Page:"), target.Display(page), a.p.Bold("Asset:"), target.Display(u))
+				case output.Plain:
+					a.p.Println("asset\t" + target.Display(u))
+				}
+			}
 
 			var resps []*httpclient.Response
 			for i := 0; i < requests; i++ {
@@ -97,6 +132,9 @@ cache status header, the result says caching could not be determined.`,
 			if a.p.Mode == output.JSON {
 				res := cacheResult{meta: a.meta("cache", &n), URL: target.Display(u), CDN: an.cdn,
 					Differences: an.differences, Conclusion: an.conclusion, Notes: an.notes}
+				if page != nil {
+					res.PageURL = target.Display(page)
+				}
 				if res.Differences == nil {
 					res.Differences = []string{}
 				}
@@ -118,7 +156,7 @@ cache status header, the result says caching could not be determined.`,
 			for _, r := range resps {
 				a.reportTransport(r)
 			}
-			a.printCache(u, resps, an, n.showSensitive)
+			a.printCache(u, page != nil, resps, an, n.showSensitive)
 			return exit(code)
 		},
 	}
@@ -126,6 +164,7 @@ cache status header, the result says caching could not be determined.`,
 	n.registerReuse(cmd)
 	cmd.Flags().IntVarP(&requests, "requests", "n", 2, fmt.Sprintf("number of requests (1-%d)", MaxRequests))
 	cmd.Flags().DurationVar(&interval, "interval", 0, "pause between requests (max 1m)")
+	cmd.Flags().BoolVar(&asset, "asset", false, "find a same-origin static asset on the HTML page and test that instead")
 	return cmd
 }
 
@@ -263,7 +302,7 @@ func upper(s headerset.CacheState) string {
 	return strings.ToUpper(string(s))
 }
 
-func (a *app) printCache(u *url.URL, resps []*httpclient.Response, an cacheAnalysis, show bool) {
+func (a *app) printCache(u *url.URL, headerShown bool, resps []*httpclient.Response, an cacheAnalysis, show bool) {
 	header := []string{"Header"}
 	for i := range resps {
 		header = append(header, fmt.Sprintf("Request %d", i+1))
@@ -304,7 +343,9 @@ func (a *app) printCache(u *url.URL, resps []*httpclient.Response, an cacheAnaly
 		return
 	}
 
-	a.p.Printf("%s %s\n", a.p.Bold("URL:"), target.Display(u))
+	if !headerShown {
+		a.p.Printf("%s %s\n", a.p.Bold("URL:"), target.Display(u))
+	}
 	if an.cdn != "" {
 		a.p.Printf("%s %s\n", a.p.Bold("CDN:"), an.cdn)
 	}
@@ -363,4 +404,52 @@ func (a *app) cacheColor(s string) string {
 		return a.p.Red(s)
 	}
 	return s
+}
+
+var fingerprintSegment = regexp.MustCompile(`^(?:[0-9a-f]{8,}|[A-Za-z0-9_]{8,})$`)
+
+// pickCacheAsset chooses the best same-origin static asset for a cache test:
+// fingerprinted CSS/JS first, then other CSS/JS, fonts, images and icons.
+func pickCacheAsset(page *url.URL, list []htmlassets.Asset) *url.URL {
+	var best *url.URL
+	bestScore := 0
+	for _, as := range list {
+		if !target.SameOrigin(page, as.URL) {
+			continue
+		}
+		score := 0
+		switch as.Kind {
+		case htmlassets.CSS:
+			score = 30
+		case htmlassets.JS:
+			score = 25
+		case htmlassets.Font:
+			score = 20
+		case htmlassets.Image, htmlassets.Icon:
+			score = 10
+		default:
+			continue
+		}
+		if isFingerprinted(as.URL) {
+			score += 100
+		}
+		if score > bestScore {
+			best, bestScore = as.URL, score
+		}
+	}
+	return best
+}
+
+// isFingerprinted reports whether a URL looks content-hashed or versioned.
+func isFingerprinted(u *url.URL) bool {
+	segs := strings.Split(u.Path, "/")
+	name := segs[len(segs)-1]
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '-' || r == '_' })
+	for _, p := range parts[:max(len(parts)-1, 0)] { // ignore the extension
+		if fingerprintSegment.MatchString(p) && strings.ContainsAny(p, "0123456789") {
+			return true
+		}
+	}
+	q := u.Query()
+	return q.Get("v") != "" || q.Get("ver") != "" || q.Get("version") != "" || q.Get("hash") != ""
 }

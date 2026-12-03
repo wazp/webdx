@@ -14,6 +14,7 @@ internal/cli/           cobra commands, one file per command (+ cli_test.go)
 internal/httpclient/    Client.Do (one request), Client.Follow (redirect chain), timing, error classification
 internal/target/        URL normalization, resolution, display/redaction
 internal/headerset/     header groups, CDN detection, cache-status parsing, redaction
+internal/htmlassets/    HTML asset extraction (golang.org/x/net/html, never regex)
 internal/output/        Printer (human/plain/JSON), tables, color detection (Windows VT isolated in color_windows.go)
 internal/exitcode/      exit code constants and precedence
 internal/testutil/      httptest fixture routes used by all tests
@@ -39,8 +40,9 @@ tools/                  separate module pinning staticcheck, govulncheck, gorele
 4. Build a typed result struct that embeds `meta` (`a.meta("<name>", &n)`) with snake_case JSON tags. Use pointers for values that may be absent so they serialize as `null`, and initialize slices to empty, not nil, so they serialize as `[]`.
 5. Render three ways from that struct: `a.p.JSON(res)` for `--json`, tab-separated lines for `--plain`, and the human view. Renderers contain no analysis logic.
 6. Compute the exit code with `exitcode.Worst(...)` and return `exit(code)`.
-7. Diagnostics and warnings go to stderr (`a.p.Warnf`, `a.p.Errorf`, `a.p.Verbosef`, `a.reportTransport`), never to stdout.
-8. Write a helpful `Long` description and `Example` block; they are the command reference.
+7. Commands that parse a page (HTML now, XML later) use `fetchDocument` in `internal/cli/document.go`: it follows redirects, requests gzip only, decodes with a size cap and returns the final URL to resolve against. Use `encoding/xml` or `x/net/html`, never regular expressions.
+8. Diagnostics and warnings go to stderr (`a.p.Warnf`, `a.p.Errorf`, `a.p.Verbosef`, `a.reportTransport`), never to stdout.
+9. Write a helpful `Long` description and `Example` block; they are the command reference.
 
 ## Output conventions
 
