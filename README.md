@@ -1,8 +1,6 @@
 # webdx
 
-Read-only web diagnostics from the command line: response headers, CDN caching, redirect chains, multi-path deployment checks, environment comparison, asset discovery, request timing, security headers and compression. One native binary for Linux, macOS and Windows that works the same in Bash, Zsh, Fish and PowerShell, with stable JSON output and predictable exit codes for scripts, CI and coding agents.
-
-> **Status:** Phase 2 of 3. `headers`, `cache`, `redirects`, `check`, `assets`, `compare`, `timing`, `security` and `compression` are implemented. `sitemap`, `conditional` and `cert` are planned.
+Read-only web diagnostics from the command line: response headers, CDN caching, redirect chains, multi-path deployment checks, environment comparison, asset discovery, request timing, security headers, compression, sitemaps, conditional requests and TLS certificates. One native binary for Linux, macOS and Windows that works the same in Bash, Zsh, Fish and PowerShell, with stable JSON output and predictable exit codes for scripts, CI and coding agents.
 
 Every request webdx makes is a diagnostic GET (or HEAD when asked). It never submits forms, modifies remote resources, stores response bodies or runs security scans.
 
@@ -10,29 +8,51 @@ Every request webdx makes is a diagnostic GET (or HEAD when asked). It never sub
 
 webdx is a single static binary with no runtime dependencies (no curl, OpenSSL, jq, Python or Node.js).
 
+### Linux and macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wazp/webdx/main/install.sh | sh
+```
+
+Installs the latest release into `~/.local/bin`. Options: `--version v0.1.0`, `--dir DIR`, `--force` (replace an existing file that is not webdx). Prefer to read scripts before piping them to a shell? Download `install.sh`, review it, then run `sh install.sh`.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/wazp/webdx/main/install.ps1 | iex
+```
+
+Installs into `%LOCALAPPDATA%\Programs\webdx`. To pass options, download the script first: `.\install.ps1 -Version v0.1.0 -InstallDir "$HOME\bin"`. Works in Windows PowerShell 5.1 and PowerShell 7. If execution policy blocks the downloaded file, run `Unblock-File .\install.ps1` or use `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
+
+Both scripts download from GitHub Releases, verify the archive against `checksums.txt` (SHA-256), never require administrator rights, and never change your PATH or shell profile. If the install directory is not on PATH, they print the line to add.
+
+### Manual installation
+
+Download the archive for your platform from [Releases](https://github.com/wazp/webdx/releases) (`webdx_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows; `linux`, `darwin`, `windows` x `amd64`, `arm64`), check it against `checksums.txt` (`sha256sum -c --ignore-missing checksums.txt`, or `Get-FileHash` in PowerShell), and put the `webdx` binary anywhere on your PATH. On macOS, a binary downloaded with a browser may need `xattr -d com.apple.quarantine webdx`; the install script avoids this.
+
 ### From source (any OS with Go 1.27+)
 
 ```bash
 go install github.com/wazp/webdx/cmd/webdx@latest
 ```
 
-This installs into `$(go env GOPATH)/bin`, which needs to be on your `PATH`.
+This installs into `$(go env GOPATH)/bin`. From a checkout: `go build -o ~/.local/bin/webdx ./cmd/webdx`.
 
-### Local build from a checkout
+### Updating
 
-```bash
-go build -o ~/.local/bin/webdx ./cmd/webdx
-```
-
-```powershell
-go build -o "$env:LOCALAPPDATA\Programs\webdx\webdx.exe" ./cmd/webdx
-```
-
-Prebuilt release binaries, `install.sh` and `install.ps1` arrive with the first tagged release (Phase 3). None of the install methods require administrator rights or modify your shell profile.
+Rerun the install script (or `go install ...@latest`). It replaces the binary in place.
 
 ### Uninstall
 
-Delete the binary: `rm ~/.local/bin/webdx` (or `$(go env GOPATH)/bin/webdx`), or on Windows `Remove-Item "$env:LOCALAPPDATA\Programs\webdx\webdx.exe"`. webdx writes no other files.
+```bash
+sh install.sh --uninstall            # or: rm ~/.local/bin/webdx
+```
+
+```powershell
+.\install.ps1 -Uninstall             # or: Remove-Item "$env:LOCALAPPDATA\Programs\webdx\webdx.exe"
+```
+
+The scripts only remove the file if it is webdx. webdx writes no other files, caches or settings.
 
 ### Shell completion
 
@@ -58,6 +78,9 @@ webdx timing https://example.com --requests 5
 webdx security https://example.com
 webdx compression https://example.com
 webdx assets https://example.com --type css --plain
+webdx sitemap https://example.com
+webdx conditional https://example.com/assets/app.css
+webdx cert example.com
 ```
 
 ## Commands
@@ -167,6 +190,31 @@ Reviews Content-Security-Policy (and Report-Only), Strict-Transport-Security, X-
 
 Requests the URL with `Accept-Encoding` set to `identity`, `gzip`, `br` and `zstd` in turn and reports the Content-Encoding actually returned, the transferred (encoded) body size and savings against the identity response. Bodies are never decoded, so sizes are what went over the wire. Notes flag unsupported encodings, servers that compress even for `identity`, a missing `Vary: Accept-Encoding`, text content that is never compressed, and already-compressed formats (images, video, WOFF2, archives) where compression is not expected.
 
+### `webdx sitemap <url>`
+
+Discovers sitemaps from `robots.txt` `Sitemap:` lines and the conventional `/sitemap.xml` and `/sitemap_index.xml`, fetches each, and reports availability, type (`urlset` or `sitemapindex`) and entry counts. Child sitemaps of an index are fetched too, up to `--max-sitemaps` (default 50, max 500). Gzipped `.xml.gz` files and plain-text sitemaps are supported; an HTML page served at a sitemap URL (a soft 404) is reported as such. Pass a sitemap URL instead of the site root to inspect one file.
+
+The site is never crawled. Listed URLs are requested only with `--check-urls`, and only the first `--limit` of them (default 20, max 1000), without following redirects; anything other than 200 exits with code 1. If no sitemap is available, the exit code is also 1.
+
+XML is parsed with `encoding/xml`, namespace-agnostic and UTF-8 only; only `<loc>` and `<lastmod>` are read. Image, video and news extensions are ignored.
+
+### `webdx conditional <url>`
+
+Fetches the URL, then sends two separate conditional GETs: `If-None-Match` with the ETag exactly as received (weak `W/` prefix and quotes preserved) and `If-Modified-Since` with the Last-Modified value. Each result is shown as 304 Not Modified, a full response or another status, with an explanation: an ETag that changes between requests (different servers or changed content), a validator the origin or CDN ignores, unquoted ETags or invalid dates. A 200 is not automatically wrong: the resource may have changed or the server may not support that validator. Redirects are followed for the initial request unless `--no-follow` is given.
+
+### `webdx cert <host[:port] | url>`
+
+Connects with TLS and shows the certificate presented for the hostname: subject, issuer, SANs, validity, days until expiry, key, SHA-256 fingerprint and chain, plus whether it verifies against the system roots (or `--ca-cert`). The chain is shown even when verification fails. Accepts `example.com`, `example.com:8443` or a URL.
+
+| Flag | |
+|---|---|
+| `--sni NAME` | server name for SNI and verification (e.g. when the target is an IP) |
+| `--resolve host:port:addr` | connect to a specific IP, typically the origin behind a CDN |
+| `--warn-days N` | exit 1 if the certificate expires within N days |
+| `--ca-cert FILE` | trust an extra CA |
+
+Behind a CDN or reverse proxy you see the edge certificate, not the origin's. `webdx cert example.com --resolve example.com:443:<origin-ip>` shows the origin's certificate while keeping SNI and verification for `example.com`. `cert` always connects directly and ignores proxy environment variables.
+
 ### Common flags
 
 | Flag | |
@@ -193,7 +241,7 @@ Requests the URL with `Accept-Encoding` set to `identity`, `gzip`, `br` and `zst
 | Code | Meaning |
 |---|---|
 | 0 | Completed. Any HTTP status, including 4xx and 5xx, is a valid result. |
-| 1 | Completed, but an explicit check failed: `check` expectation or compare mismatch, redirect loop, redirect limit reached. |
+| 1 | Completed, but an explicit check failed: `check` expectation or compare mismatch, redirect loop or limit reached, `cert` verification failure or `--warn-days`, no sitemap available, a `sitemap --check-urls` URL not returning 200, `cache --asset` finding no asset. |
 | 2 | Usage error: bad flags, invalid or unsupported URL, unreadable input file. |
 | 3 | Transport failure on at least one request (DNS, connect, TLS, timeout, proxy). |
 | 4 | Internal error. |
@@ -224,7 +272,21 @@ webdx redirects http://example.com --json | jq -r .final_url
 
 **Slow responses.** `webdx timing <url> -n 5` separates DNS, connect, TLS and server time. A large server wait points at the origin or a cache miss; compare `--reuse` runs to see the cost of new connections.
 
+**Conditional requests.** `webdx conditional <url>` on HTML and on a fingerprinted asset. If `If-None-Match` gets a 200 with a changed ETag on every run, servers behind a load balancer are likely generating different ETags (a common IIS and multi-instance issue); if the ETag matches but the response is still 200, the origin or CDN ignores the validator.
+
+**Certificates.** `webdx cert example.com --warn-days 21` in a scheduled CI job warns before expiry. Compare `webdx cert example.com` with `webdx cert example.com --resolve example.com:443:<origin-ip>` to check the origin certificate behind a CDN, which matters for Full (strict) TLS modes.
+
+**Sitemaps after a migration.** `webdx sitemap https://example.com --check-urls --limit 100` confirms the sitemap is reachable and that listed URLs return 200 rather than redirects to the new structure.
+
 **In CI.** `webdx check "$DEPLOY_URL" -f smoke-paths.txt --plain` fails the job on any expectation mismatch (exit 1) or unreachable host (exit 3).
+
+```yaml
+- name: Verify deployment
+  run: |
+    curl -fsSL https://raw.githubusercontent.com/wazp/webdx/main/install.sh | sh -s -- --version v0.1.0
+    ~/.local/bin/webdx check "$DEPLOY_URL" -f smoke-paths.txt
+    ~/.local/bin/webdx cert "$DEPLOY_HOST" --warn-days 14
+```
 
 ## Shell quoting
 
@@ -234,13 +296,15 @@ Always quote URLs that contain `?` or `&`. Single quotes work in both Bash and P
 webdx headers 'https://example.com/search?q=a&page=2'
 ```
 
-In Bash an unquoted `&` backgrounds the command and `?` may glob; in PowerShell an unquoted `&` is a parse error.
+In Bash an unquoted `&` backgrounds the command and `?` may glob; in PowerShell an unquoted `&` is a parse error. In PowerShell, use single quotes when a URL contains `$` so it is not expanded as a variable, and note that cmd.exe needs double quotes instead (`"https://example.com/?a=1&b=2"`). Header values with spaces need quoting in every shell: `-H 'Authorization: Basic dXNlcjpwYXNz'`.
 
 ## Known limitations
 
 - Header order and original header-name casing are not preserved (Go's HTTP client canonicalizes names; HTTP/2 lowercases them). `--all` sorts by name.
 - HTTP/3 is not supported; `Alt-Svc` is reported but requests use HTTP/2 or HTTP/1.1.
 - Body sizes are the encoded (on-the-wire, de-chunked) body bytes, not including TLS or HTTP framing.
+- `sitemap` reads UTF-8 XML only and does not validate against the sitemap schema.
+- `cert` shows the presented chain; it does not check revocation (OCSP/CRL) or Certificate Transparency.
 - `assets` parses static HTML only: no JavaScript execution, no CSS parsing.
 - `compression` cannot verify that br or zstd bodies are valid; it measures what was sent.
 - Cookies are not carried between redirect hops (same as curl without a cookie jar), so cookie-dependent redirect flows can look like loops.
@@ -248,12 +312,17 @@ In Bash an unquoted `&` backgrounds the command and `?` may glob; in PowerShell 
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for conventions. In short:
+See [AGENTS.md](AGENTS.md) for conventions. Before pushing, run the same checks CI runs:
 
 ```bash
-go test -race ./...
-go vet ./...
-go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
-./.bin/staticcheck ./...
-./.bin/govulncheck ./...
+scripts/check.sh          # gofmt, vet, staticcheck, govulncheck, shellcheck, race tests
+scripts/check.sh --fast   # skip govulncheck and the race detector
 ```
+
+To run it automatically on every `git push` (skip once with `--no-verify`):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The script needs bash (Git Bash on Windows) and Go; shellcheck is optional locally. CI then runs lint, tests on Linux, macOS and Windows, and a cross-build for every pull request and push to `main` (docs-only changes are skipped). Installer tests run only when the install scripts, GoReleaser config or their workflow change, and on `main`.

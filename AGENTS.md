@@ -15,11 +15,15 @@ internal/httpclient/    Client.Do (one request), Client.Follow (redirect chain),
 internal/target/        URL normalization, resolution, display/redaction
 internal/headerset/     header groups, CDN detection, cache-status parsing, redaction
 internal/htmlassets/    HTML asset extraction (golang.org/x/net/html, never regex)
+internal/sitemap/       sitemap, sitemap index, text sitemap and robots.txt parsing (encoding/xml)
+internal/certinfo/      TLS handshake, chain capture and separate verification for `cert`
 internal/output/        Printer (human/plain/JSON), tables, color detection (Windows VT isolated in color_windows.go)
 internal/exitcode/      exit code constants and precedence
 internal/testutil/      httptest fixture routes used by all tests
 internal/cmd/fixture/   dev-only fixture server for smoke-testing the built binary
 tools/                  separate module pinning staticcheck, govulncheck, goreleaser
+install.sh, install.ps1 release installers (checksum-verified, no admin, no PATH edits)
+.github/workflows/      ci.yml (lint, tests on 3 OSes, cross-build, installer tests), release.yml (tags)
 ```
 
 ## Rules that keep the tool trustworthy
@@ -35,7 +39,7 @@ tools/                  separate module pinning staticcheck, govulncheck, gorele
 ## Adding a command
 
 1. Create `internal/cli/<name>.go` with `func (a *app) <name>Cmd() *cobra.Command` and register it in `root()`.
-2. Declare a `netFlags` value and call `n.register(cmd)` (plus `n.registerReuse(cmd)` if repeated requests make sense). Only add flags that make sense for the command.
+2. Declare a `netFlags` value and call `n.register(cmd)` (plus `n.registerReuse(cmd)` if repeated requests make sense, or `n.registerTLS(cmd)` for raw TLS commands like `cert`). Only add flags that make sense for the command. Reuse existing flag names: `--requests/-n`, `--interval`, `--max-redirects`, `-L/--follow` (opt in) or `--no-follow` (opt out, when following is the sensible default), `--limit`, `--concurrency`.
 3. Validate input first; return `usageErr(...)` for anything invalid **before** sending a request.
 4. Build a typed result struct that embeds `meta` (`a.meta("<name>", &n)`) with snake_case JSON tags. Use pointers for values that may be absent so they serialize as `null`, and initialize slices to empty, not nil, so they serialize as `[]`.
 5. Render three ways from that struct: `a.p.JSON(res)` for `--json`, tab-separated lines for `--plain`, and the human view. Renderers contain no analysis logic.
@@ -56,16 +60,16 @@ tools/                  separate module pinning staticcheck, govulncheck, gorele
 - Tests must never touch external networks. Use `testutil.Server`, `testutil.TLSServer` (returns a CA file for `--ca-cert`) and `testutil.ClosedPort`; add new routes to `testutil.Handler()`.
 - CLI tests run in-process with `run(t, args...)` and assert on exit code, stdout and stderr. Cover: usage errors (exit 2), HTTP error statuses (exit 0), transport failures (exit 3), JSON validity, and absence of ANSI in plain/JSON output.
 - Use `clientHook` in `internal/cli` to inject a failing DNS resolver or similar; reset it with `defer`.
-- Run before committing:
+- Run before committing: `scripts/check.sh` (CI's lint and test steps with pinned tools; `--fast` for a quick pass). Enable the pre-push hook with `git config core.hooksPath .githooks`.
+- CI (`ci.yml`) runs on pull requests and `main` only, skips docs-only changes and cancels superseded PR runs. `installers.yml` runs only when installation files change, and on `main`. Keep new jobs inside these triggers so public-repo Actions usage stays modest.
 
-```bash
-gofmt -l .            # must print nothing
-go vet ./...
-go test -race ./...
-go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
-./.bin/staticcheck ./...
-./.bin/govulncheck ./...
-```
+## Installers
+
+`install.sh` (POSIX sh, must pass `shellcheck -s sh`) and `install.ps1` (PowerShell 5.1 and 7) must stay behaviorally identical: checksum verification against `checksums.txt`, refusal to overwrite or remove a file that does not report `webdx <version>` from `webdx version`, no sudo or admin, no PATH or profile edits. `WEBDX_DOWNLOAD_BASE` plus an explicit version points them at a local mirror; the `installers` CI job uses that with GoReleaser snapshot archives. Keep the archive name template in `.goreleaser.yaml` in sync with both scripts.
+
+## Releasing
+
+Push a `vX.Y.Z` tag. `release.yml` runs the tests and GoReleaser, which creates a **draft** release; review and publish it by hand. Installers resolve "latest" from published releases only.
 
 ## Dependencies
 

@@ -31,7 +31,7 @@ func fetchDocument(ctx context.Context, c *httpclient.Client, u *url.URL, maxRed
 	chain := c.Follow(ctx, httpclient.Request{URL: u, Method: http.MethodGet, AcceptEncoding: "gzip", Body: httpclient.BodyKeep, MaxBody: limit}, maxRedirects)
 	final := chain.Final()
 	if final.Err != nil {
-		return nil, exitcode.Transport, fmt.Errorf("%s: %s (%s)", target.Display(final.URL), final.Err.Message, final.Err.Kind)
+		return nil, exitcode.Transport, fmt.Errorf("%s: %w", target.Display(final.URL), final.Err)
 	}
 	if chain.Loop || chain.Exceeded {
 		return nil, exitcode.CheckFailed, fmt.Errorf("redirect chain from %s did not complete (loop or limit)", target.Display(u))
