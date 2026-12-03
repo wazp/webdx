@@ -98,7 +98,8 @@ func (a *app) root() *cobra.Command {
 		Use:   "webdx",
 		Short: "Read-only web diagnostics: headers, caching, redirects and more",
 		Long: `webdx inspects websites from the command line: response headers, CDN caching,
-redirect chains and multi-path deployment checks. Every request is read-only.
+redirects, multi-path checks, environment comparison, assets, timing, security
+headers and compression. Every request is read-only.
 
 Exit codes: 0 completed (any HTTP status), 1 a check failed, 2 usage error,
 3 transport failure (DNS, connect, TLS, timeout), 4 internal error.`,
@@ -122,6 +123,11 @@ Exit codes: 0 completed (any HTTP status), 1 a check failed, 2 usage error,
 		a.cacheCmd(),
 		a.redirectsCmd(),
 		a.checkCmd(),
+		a.assetsCmd(),
+		a.compareCmd(),
+		a.timingCmd(),
+		a.securityCmd(),
+		a.compressionCmd(),
 	)
 	return root
 }

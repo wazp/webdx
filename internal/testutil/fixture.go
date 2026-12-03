@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -137,7 +139,127 @@ func Handler() http.Handler {
 		w.Header().Set("X-Echo-Query", r.URL.RawQuery)
 		fmt.Fprint(w, "echo")
 	})
+	var assetHits atomic.Int64
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		writeMaybeGzip(w, r, []byte(PageHTML))
+	})
+	mux.HandleFunc("/sub/page-base", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><base href="/static/"><link rel="stylesheet" href="b.css"></head><body><img src="logo.png"></body></html>`)
+	})
+	mux.HandleFunc("/no-assets", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><body><script src="https://cdn.example.org/lib.js"></script></body></html>`)
+	})
+	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
+		n := assetHits.Add(1)
+		w.Header().Set("Content-Type", "text/css")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if n == 1 {
+			w.Header().Set("X-Cache", "MISS")
+		} else {
+			w.Header().Set("X-Cache", "HIT")
+		}
+		fmt.Fprint(w, "body{}")
+	})
+	mux.HandleFunc("/secure-headers", func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-abc'; frame-ancestors 'none'")
+		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "camera=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Add("Set-Cookie", "sid=topsecret; Path=/; Secure; HttpOnly; SameSite=Lax")
+		fmt.Fprint(w, "secure")
+	})
+	mux.HandleFunc("/weak-headers", func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:")
+		h.Set("Strict-Transport-Security", "max-age=300")
+		h.Set("X-Frame-Options", "ALLOW-FROM https://example.org")
+		h.Set("X-Content-Type-Options", "yes")
+		h.Set("Referrer-Policy", "unsafe-url")
+		h.Set("Server", "Apache/2.4.1")
+		h.Set("X-XSS-Protection", "1; mode=block")
+		h.Add("Set-Cookie", "tracking=abc123; Path=/")
+		fmt.Fprint(w, "weak")
+	})
+	mux.HandleFunc("/multi", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Vary", "Accept-Encoding")
+		ae := r.Header.Get("Accept-Encoding")
+		switch {
+		case strings.Contains(ae, "br"):
+			// Bodies are never decoded by webdx, so placeholder bytes suffice.
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = w.Write(bytes.Repeat([]byte{0x1b}, 200))
+		case strings.Contains(ae, "gzip"):
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write(Body)
+			_ = gz.Close()
+		default:
+			_, _ = w.Write(Body)
+		}
+	})
+	mux.HandleFunc("/novary", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		writeMaybeGzip(w, r, Body)
+	})
+	mux.HandleFunc("/always-gzip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = gz.Write(Body)
+		_ = gz.Close()
+	})
+	mux.HandleFunc("/image.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(bytes.Repeat([]byte{0x89, 0x50}, 3000))
+	})
+	mux.HandleFunc("/uncompressed.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write(Body)
+	})
 	return mux
+}
+
+// PageHTML is served by /page.
+const PageHTML = `<!doctype html>
+<html><head>
+<link rel="stylesheet" href="/assets/app.3f9a1c2b.css">
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="https://fonts.example.net/css?family=X">
+<link rel="preload" href="/fonts/inter.woff2" as="font" crossorigin>
+<link rel="preload" as="image" href="/img/hero.jpg" imagesrcset="/img/hero-1x.jpg 1x, /img/hero-2x.jpg 2x">
+<link rel="modulepreload" href="/js/module.mjs">
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://cdn.example.org">
+<script src="/js/main.js?v=12"></script>
+<script src="//cdn.example.org/lib.js"></script>
+<script>inline()</script>
+</head><body>
+<img src="/img/a.png" srcset="/img/a-480.png 480w, /img/a-960.png 960w">
+<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<picture><source srcset="/img/b.avif" type="image/avif"><img src="/img/b.jpg"></picture>
+<video poster="/img/poster.jpg"><source src="/media/clip.mp4" type="video/mp4"></video>
+<script src="/js/main.js?v=12"></script>
+<a href="/not-an-asset">link</a>
+</body></html>`
+
+func writeMaybeGzip(w http.ResponseWriter, r *http.Request, body []byte) {
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = gz.Write(body)
+		_ = gz.Close()
+		return
+	}
+	_, _ = w.Write(body)
 }
 
 // Server starts a plain HTTP fixture server.
@@ -154,6 +276,7 @@ func TLSServer(t testing.TB) (srv *httptest.Server, caFile string) {
 	t.Helper()
 	s := httptest.NewUnstartedServer(Handler())
 	s.EnableHTTP2 = true
+	s.Config.ErrorLog = log.New(io.Discard, "", 0) // expected handshake failures in tests
 	s.StartTLS()
 	t.Cleanup(s.Close)
 	caFile = filepath.Join(t.TempDir(), "ca.pem")
