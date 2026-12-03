@@ -128,6 +128,7 @@ Exit codes: 0 completed (any HTTP status), 1 a check failed, 2 usage error,
 		a.timingCmd(),
 		a.securityCmd(),
 		a.compressionCmd(),
+		a.sitemapCmd(),
 	)
 	return root
 }
