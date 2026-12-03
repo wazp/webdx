@@ -36,7 +36,9 @@ jobs:
       - name: Build pinned tools
         run: go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
       - name: shellcheck
-        run: shellcheck -s sh install.sh
+        run: |
+          shellcheck -s sh install.sh
+          shellcheck scripts/check.sh .githooks/pre-push
       - name: staticcheck
         run: ./.bin/staticcheck ./...
       - name: govulncheck
