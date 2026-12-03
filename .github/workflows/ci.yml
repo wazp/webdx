@@ -26,6 +26,8 @@ jobs:
         run: go vet ./...
       - name: Build pinned tools
         run: go -C tools build -o ../.bin/ honnef.co/go/tools/cmd/staticcheck golang.org/x/vuln/cmd/govulncheck
+      - name: shellcheck
+        run: shellcheck -s sh install.sh
       - name: staticcheck
         run: ./.bin/staticcheck ./...
       - name: govulncheck
@@ -84,3 +86,78 @@ jobs:
         run: |
           go -C tools build -o ../.bin/ github.com/goreleaser/goreleaser/v2
           ./.bin/goreleaser build --snapshot --clean
+
+  installers:
+    needs: cross-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Build snapshot release archives
+        shell: bash
+        run: |
+          go -C tools build -o ../.bin/ github.com/goreleaser/goreleaser/v2
+          ./.bin/goreleaser release --snapshot --clean --skip=publish
+          version=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' dist/metadata.json)
+          echo "WEBDX_TEST_VERSION=$version" >> "$GITHUB_ENV"
+          echo "WEBDX_DOWNLOAD_BASE=http://127.0.0.1:18095" >> "$GITHUB_ENV"
+      - name: Serve archives locally
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cd dist
+          nohup python3 -m http.server 18095 --bind 127.0.0.1 > /dev/null 2>&1 &
+          sleep 2
+      - name: Serve archives locally (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -FilePath python -ArgumentList '-m','http.server','18095','--bind','127.0.0.1' -WorkingDirectory (Resolve-Path dist) -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+      - name: install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/webdx-bin"
+          sh install.sh --version "$WEBDX_TEST_VERSION" --dir "$dir"
+          "$dir/webdx" version
+          sh install.sh --version "$WEBDX_TEST_VERSION" --dir "$dir"   # idempotent
+          printf '#!/bin/sh\necho other\n' > "$dir/other" && chmod +x "$dir/other"
+          mkdir -p "$dir/conflict" && cp "$dir/other" "$dir/conflict/webdx"
+          if sh install.sh --version "$WEBDX_TEST_VERSION" --dir "$dir/conflict"; then echo "should refuse"; exit 1; fi
+          if sh install.sh --uninstall --dir "$dir/conflict"; then echo "should refuse"; exit 1; fi
+          sh install.sh --uninstall --dir "$dir"
+          test ! -e "$dir/webdx"
+      - name: install.ps1 (PowerShell 7)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'webdx-pwsh'
+          ./install.ps1 -Version $env:WEBDX_TEST_VERSION -InstallDir $dir
+          & (Join-Path $dir 'webdx.exe') headers 'http://127.0.0.1:18095/checksums.txt?a=1&b=2' --plain
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./install.ps1 -Version $env:WEBDX_TEST_VERSION -InstallDir $dir
+          $conflict = Join-Path $dir 'conflict'
+          New-Item -ItemType Directory -Path $conflict | Out-Null
+          Copy-Item "$env:WINDIR\System32\whoami.exe" (Join-Path $conflict 'webdx.exe')
+          $refused = $false
+          try { ./install.ps1 -Version $env:WEBDX_TEST_VERSION -InstallDir $conflict } catch { $refused = $true }
+          if (-not $refused) { throw 'install over a non-webdx file should be refused' }
+          ./install.ps1 -Uninstall -InstallDir $dir
+          if (Test-Path (Join-Path $dir 'webdx.exe')) { throw 'uninstall failed' }
+      - name: install.ps1 (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'webdx-ps51'
+          .\install.ps1 -Version $env:WEBDX_TEST_VERSION -InstallDir $dir
+          & (Join-Path $dir 'webdx.exe') version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\install.ps1 -Uninstall -InstallDir $dir
