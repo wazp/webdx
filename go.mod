@@ -2,6 +2,8 @@ module github.com/wazp/webdx
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/net v0.63.0
